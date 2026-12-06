@@ -117,7 +117,20 @@ export class Game {
       for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) this.occ[(y + dy) * W + x + dx] = -1
     }
     if (L.ayaz) this.decor.push({ type: 'ayaz', x: L.ayaz[0] * TILE, y: L.ayaz[1] * TILE })
-    const keep = [...this.ents.map(e => [e.x, e.y]), ...this.drifts.map(d => [d.x, d.y])]
+    const gr = rng(L.seed * 7 + 3)
+    const busy = [...this.ents.map(e => [e.x, e.y]), ...this.drifts.map(d => [d.x, d.y])]
+    const caches = []
+    for (let tries = 0; caches.length < 3 && tries < 3000; tries++) {
+      const tx = Math.floor(W * (0.22 + gr() * 0.5)), ty = Math.floor(2 + gr() * (H - 4))
+      const px = (tx + 0.5) * TILE, py = (ty + 0.5) * TILE
+      if (this.ter[ty * W + tx] === 2 || this.occ[ty * W + tx] !== 0) continue
+      if (L.rocks.some(e => dist(tx, ty, e[0], e[1]) < e[2] + 3)) continue
+      if (busy.some(([x, y]) => dist(x, y, px, py) < TILE * 5)) continue
+      if (caches.some(c => dist(c.x, c.y, px, py) < TILE * 12)) continue
+      caches.push({ type: 'cache', v: caches.length % 4, x: px, y: py, rad: 84, p: 0, prize: caches.length % 3 })
+    }
+    this.decor.push(...caches)
+    const keep =[...this.ents.map(e => [e.x, e.y]), ...this.drifts.map(d => [d.x, d.y])]
     for (const d of this.decor) keep.push([d.x, d.y])
     for (const [fx, fy, fr] of L.forests) {
       for (let ty = Math.floor(fy - fr); ty <= fy + fr; ty++) {
@@ -1010,6 +1023,33 @@ export class Game {
     this.marks = this.marks.filter(m => m.t > 0)
     this.ents = this.ents.filter(e => !e.dead)
     for (const d of this.decor) {
+      if (d.type === 'cache' && !d.done) {
+        let ours = false, foes = false
+        for (const e of this.ents) {
+          if (!e.unit || Math.hypot(e.x - d.x, (e.y - d.y) / 0.6) > d.rad) continue
+          if (e.team === 0) ours = true
+          else foes = true
+        }
+        d.ours = ours
+        d.foes = foes
+        if (ours && !foes) d.p = Math.min(1, d.p + dt / 5)
+        else if (!ours) d.p = Math.max(0, d.p - dt / 10)
+        if (d.p >= 1) {
+          d.done = true
+          const [s, w] = [[250, 0], [0, 150], [150, 100]][d.prize]
+          this.snow += s
+          this.wood += w
+          this.st.snow += s
+          this.st.wood += w
+          if (s) this.text(d.x, d.y - 52, `+${s} ❄`, '#ffd34d')
+          if (w) this.text(d.x, d.y - (s ? 32 : 52), `+${w}`, '#e8b46a')
+          this.puff(d.x, d.y - 16, '#ffd34d', 18, 'star', 90)
+          this.puff(d.x, d.y - 16, '#ff3b5c', 14, 'conf', 110)
+          this.say('gift')
+          sfx('coin')
+        }
+        continue
+      }
       if (!d.egg) continue
       if (this.ents.some(e => e.unit && e.team === 0 && dist(e.x, e.y, d.x, d.y) < 110)) {
         d.egg = false
@@ -1995,6 +2035,38 @@ export class Game {
       })
       if (this.tileFlag(this.vis, d.x, d.y)) this.lights.push({ x: d.x, y: d.y, r: 50, c: 'cold', a: 0.25 })
     }
+    for (const d of this.decor) {
+      if (d.type !== 'cache' || d.done || !vis(d.x, d.y, 100) || !this.tileFlag(this.seen, d.x, d.y)) continue
+      const rx = d.rad, ry = d.rad * 0.6
+      g.fillStyle = d.foes ? 'rgba(255,80,100,.12)' : 'rgba(255,220,120,.12)'
+      g.beginPath()
+      g.ellipse(d.x, d.y, rx, ry, 0, 0, Math.PI * 2)
+      g.fill()
+      if (d.p > 0) {
+        g.fillStyle = 'rgba(255,211,77,.42)'
+        g.beginPath()
+        g.moveTo(d.x, d.y)
+        g.ellipse(d.x, d.y, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + d.p * Math.PI * 2)
+        g.closePath()
+        g.fill()
+      }
+      g.lineWidth = 2.5
+      g.strokeStyle = d.foes ? '#ff5c70' : d.ours ? '#ffd34d' : 'rgba(255,255,255,.85)'
+      g.setLineDash([10, 8])
+      g.lineDashOffset = -this.time * 20
+      g.beginPath()
+      g.ellipse(d.x, d.y, rx, ry, 0, 0, Math.PI * 2)
+      g.stroke()
+      g.setLineDash([])
+      if (d.p > 0) {
+        g.lineWidth = 4
+        g.strokeStyle = '#ffd34d'
+        g.beginPath()
+        g.ellipse(d.x, d.y, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + d.p * Math.PI * 2)
+        g.stroke()
+      }
+      if (this.tileFlag(this.vis, d.x, d.y)) this.lights.push({ x: d.x, y: d.y - 10, r: 46, c: 'gold', a: 0.35 + Math.sin(this.time * 3) * 0.12 })
+    }
     for (const e of this.sel) {
       g.strokeStyle = '#7dffb0'
       g.lineWidth = 2
@@ -2330,6 +2402,14 @@ export class Game {
   }
 
   drawDecor(g, d) {
+    if (d.type === 'cache') {
+      if (d.done || !this.tileFlag(this.seen, d.x, d.y)) return
+      const s = this.sp.present[d.v], k = 1.7
+      const hop = d.ours && !d.foes ? Math.abs(Math.sin(this.time * 8)) * 4 : Math.abs(Math.sin(this.time * 2)) * 2
+      this.shadow(g, d.x, d.y + 2, 16)
+      g.drawImage(s.c, d.x - s.ox * k, d.y - s.oy * k - hop, s.w * k, s.h * k)
+      return
+    }
     if (d.type === 'present') {
       const s = this.sp.present[d.v]
       g.drawImage(s.c, d.x - s.ox, d.y - s.oy, s.w, s.h)
@@ -2478,6 +2558,11 @@ export class Game {
       if (!this.tileFlag(this.seen, d.x, d.y)) continue
       g.fillStyle = d.by ? '#4fd0ff' : 'rgba(255,255,255,.9)'
       g.fillRect(m.x + d.x * kx - 2, m.y + d.y * ky - 2, 4, 4)
+    }
+    for (const d of this.decor) {
+      if (d.type !== 'cache' || d.done || !this.tileFlag(this.seen, d.x, d.y)) continue
+      g.fillStyle = Math.sin(this.time * 4) > 0 ? '#ffd34d' : '#ff3b5c'
+      g.fillRect(m.x + d.x * kx - 3, m.y + d.y * ky - 3, 6, 6)
     }
     for (const e of this.ents) {
       if (!this.shown(e)) continue
